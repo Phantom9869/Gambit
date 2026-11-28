@@ -8,7 +8,9 @@ Triage report as text, Markdown, or JSON.
 """
 
 import argparse
+import os
 import sys
+import tempfile
 from pathlib import Path
 
 from gambit.http import set_tls_verification
@@ -258,13 +260,44 @@ def main(argv=None) -> int:
 
     if args.output:
         try:
-            Path(args.output).write_text(report + "\n", encoding="utf-8")
+            write_report(args.output, report)
         except OSError as exc:
             print(f"Could not write report to {args.output}: {exc}", file=sys.stderr)
             return 1
     else:
         print(report)
     return 0
+
+
+def write_report(path: str, report: str) -> None:
+    """Write *report* to *path* atomically, refusing a directory target."""
+    dest = Path(path)
+    if dest.exists() and dest.is_dir():
+        raise OSError(f"Is a directory: {path}")
+    parent = dest.parent
+    if not parent.exists() or not parent.is_dir():
+        raise OSError(f"No such directory: {parent}")
+    fd, tmp = tempfile.mkstemp(prefix=".gambit-", suffix=".tmp", dir=str(parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fd = -1
+            fh.write(report)
+            if not report.endswith("\n"):
+                fh.write("\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, dest)
+    except Exception:
+        if fd >= 0:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 if __name__ == "__main__":

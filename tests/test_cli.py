@@ -157,3 +157,35 @@ def test_authorization_prompt_uses_the_normalized_host(monkeypatch, capsys):
     assert "https://" not in seen["prompt"]
     assert "login" not in seen["prompt"]
     assert "authorization not confirmed" in capsys.readouterr().err
+
+
+def test_main_writes_report_and_refuses_a_directory(tmp_path, monkeypatch, capsys):
+    report = "findings go here\n"
+    monkeypatch.setattr(cli, "collect_findings", lambda *args, **kwargs: [])
+    monkeypatch.setattr(cli, "format_report", lambda *args, **kwargs: report)
+
+    out = tmp_path / "report.txt"
+    # Leave a leftover temp file so we can see the write is atomic (no .tmp left).
+    assert cli.main(["example.com", "--yes", "-o", str(out)]) == 0
+    assert out.read_text(encoding="utf-8") == report
+    leftover = list(tmp_path.glob(".gambit-*.tmp"))
+    assert leftover == []
+    capsys.readouterr()
+
+    # A second write replaces the previous report without leaving a temp file.
+    monkeypatch.setattr(cli, "format_report", lambda *args, **kwargs: "updated\n")
+    assert cli.main(["example.com", "--yes", "-o", str(out)]) == 0
+    assert out.read_text(encoding="utf-8") == "updated\n"
+    assert list(tmp_path.glob(".gambit-*.tmp")) == []
+    capsys.readouterr()
+
+    dest_dir = tmp_path / "outdir"
+    dest_dir.mkdir()
+    assert cli.main(["example.com", "--yes", "-o", str(dest_dir)]) == 1
+    captured = capsys.readouterr()
+    assert "Could not write report" in captured.err
+    assert "directory" in captured.err.lower()
+    # The directory itself is left alone.
+    assert dest_dir.is_dir()
+    assert list(dest_dir.iterdir()) == []
+

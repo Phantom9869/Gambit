@@ -1,3 +1,5 @@
+import pytest
+
 from gambit.models import Severity
 from gambit.modules.cors import TEST_ORIGIN, check_cors
 
@@ -75,3 +77,21 @@ def test_evidence_records_policy_and_host():
     finding = one(check_cors("sub.example.com", {"Access-Control-Allow-Origin": "*"}))
     assert finding.host == "sub.example.com"
     assert "*" in finding.evidence
+
+
+@pytest.mark.parametrize("value", ["null", "NULL", " null "])
+def test_null_origin_without_credentials_is_medium(value):
+    finding = one(check_cors("example.com", {"Access-Control-Allow-Origin": value}))
+    assert finding.severity == Severity.MED
+    assert finding.title == "CORS trusts the null origin"
+
+
+def test_null_origin_with_credentials_is_high():
+    headers = {
+        "Access-Control-Allow-Origin": "null",
+        "Access-Control-Allow-Credentials": "true",
+    }
+    finding = one(check_cors("example.com", headers))
+    assert finding.severity == Severity.HIGH
+    assert "credentials" in finding.title
+    assert "Access-Control-Allow-Credentials: true" in finding.evidence

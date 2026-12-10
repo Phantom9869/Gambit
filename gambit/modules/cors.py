@@ -96,6 +96,33 @@ def check_cors(host, headers=None, origin: str = TEST_ORIGIN) -> list[Finding]:
             "Check whether any wildcard-covered endpoints return "
             "sensitive or user-specific data."
         )
+    elif allow_origin.lower() == "null":
+        # "null" is the origin of sandboxed iframes, data: pages and some
+        # redirects, and an attacker can make a page send Origin: null.
+        if credentials:
+            severity = Severity.HIGH
+            title = "CORS trusts the null origin with credentials"
+            why = (
+                "A sandboxed iframe on any website sends Origin: null, so "
+                "trusting null with credentials lets other sites read "
+                "authenticated responses."
+            )
+            next_step = (
+                "Confirm manually from a sandboxed iframe, then stop "
+                "allowing the null origin."
+            )
+        else:
+            severity = Severity.MED
+            title = "CORS trusts the null origin"
+            why = (
+                "A sandboxed iframe on any website sends Origin: null, so "
+                "trusting null lets other sites read these responses "
+                "cross-origin."
+            )
+            next_step = (
+                "Check whether this endpoint returns sensitive data, then "
+                "stop allowing the null origin."
+            )
     else:
         # A specific, different origin: not exposed to our test origin.
         return []

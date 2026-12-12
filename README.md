@@ -4,7 +4,7 @@
 
 Every web pentest starts with the same repetitive opening moves: look up the DNS, check the headers, see what's exposed, work out what stack you're facing. GAMBIT automates that first hour and, instead of dumping raw output, **ranks what it finds** so you know where to dig first.
 
-> **Status:** All pipeline stages are implemented: Gather (DNS, certificate-transparency subdomains, and dangling-CNAME takeover checks), Analyze, Map, Baseline (headers, TLS, CORS, and HTTP methods), Inspect, and Triage (text, Markdown, and JSON reports). GAMBIT is still pre-release — there is no tagged release yet — and the checklist under [Roadmap](#roadmap) shows what remains.
+> **Status:** All pipeline stages are implemented: Gather (DNS, certificate-transparency subdomains, and dangling-CNAME takeover checks), Analyze, Map, Baseline (headers, cookie flags, TLS, CORS, and HTTP methods), Inspect, and Triage (text, Markdown, and JSON reports). GAMBIT is still pre-release — there is no tagged release yet — and the checklist under [Roadmap](#roadmap) shows what remains.
 
 ---
 
@@ -17,7 +17,7 @@ Each letter is a stage in the pipeline and a module in the codebase:
 | **G** | **Gather** | Subdomain discovery (DNS, certificate transparency) and dangling-CNAME takeover checks |
 | **A** | **Analyze** | Technology fingerprinting from headers, cookies, and responses |
 | **M** | **Map** | Light check of common ports on discovered hosts |
-| **B** | **Baseline** | Security hygiene: HTTP headers, TLS, CORS, enabled HTTP methods |
+| **B** | **Baseline** | Security hygiene: HTTP headers, cookie flags (Secure, HttpOnly, SameSite), TLS, CORS, enabled HTTP methods |
 | **I** | **Inspect** | Exposed-file checks (`/.git/HEAD`, `/.git/config`, `/.env`, `/.DS_Store`, `robots.txt`, directory listing) |
 | **T** | **Triage** | Rank everything into a short report with a suggested next step for each finding |
 

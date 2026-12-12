@@ -17,6 +17,7 @@ from gambit.http import set_tls_verification
 from gambit.models import Finding, Severity
 from gambit.modules import (
     baseline_headers,
+    cookies,
     cors,
     exposed_files,
     fingerprint,
@@ -53,6 +54,7 @@ PER_HOST_MODULES = [
     takeover,
     fingerprint,
     baseline_headers,
+    cookies,
     tls,
     cors,
     http_methods,
@@ -62,7 +64,7 @@ PER_HOST_MODULES = [
 
 # Web-fetch modules: gated by the liveness pre-flight, because each one
 # can burn a full request timeout on a dead host.
-WEB_MODULES = [fingerprint, baseline_headers, tls, cors, http_methods, exposed_files]
+WEB_MODULES = [fingerprint, baseline_headers, cookies, tls, cors, http_methods, exposed_files]
 
 # Non-web modules: must run even when no web port answers -- a dangling
 # CNAME and an open database port are findings precisely on such hosts.

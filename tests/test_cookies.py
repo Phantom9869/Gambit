@@ -106,3 +106,61 @@ def test_cookies_module_is_registered():
 
     assert cookies in cli.PER_HOST_MODULES
     assert cookies in cli.WEB_MODULES
+
+
+def host_prefix_findings(line, **kwargs):
+    return [
+        f for f in check_cookies("example.com", [line], **kwargs)
+        if "name prefix rules" in f.title
+    ]
+
+
+def test_host_prefix_with_secure_path_and_no_domain_is_clean():
+    assert host_prefix_findings("__Host-id=1; Secure; HttpOnly; SameSite=Lax; Path=/") == []
+
+
+def test_host_prefix_without_path_is_flagged():
+    findings = host_prefix_findings("__Host-id=1; Secure; HttpOnly; SameSite=Lax")
+    assert len(findings) == 1
+    assert "no Path=/ attribute" in findings[0].evidence
+    assert findings[0].severity == Severity.LOW
+
+
+def test_host_prefix_with_other_path_is_flagged():
+    findings = host_prefix_findings("__Host-id=1; Secure; HttpOnly; SameSite=Lax; Path=/app")
+    assert len(findings) == 1
+    assert "no Path=/ attribute" in findings[0].evidence
+
+
+def test_host_prefix_with_domain_is_flagged():
+    findings = host_prefix_findings(
+        "__Host-id=1; Secure; HttpOnly; SameSite=Lax; Path=/; Domain=example.com"
+    )
+    assert len(findings) == 1
+    assert "a Domain attribute" in findings[0].evidence
+
+
+def test_host_prefix_lists_every_broken_rule_once():
+    findings = host_prefix_findings("__HOST-id=1; HttpOnly; SameSite=Lax; Domain=example.com")
+    assert len(findings) == 1
+    assert findings[0].evidence == (
+        "Set-Cookie for '__HOST-id' has no Secure attribute, "
+        "no Path=/ attribute, a Domain attribute"
+    )
+
+
+def test_host_prefix_is_checked_over_plain_http_too():
+    findings = host_prefix_findings(
+        "__Host-id=1; Secure; HttpOnly; SameSite=Lax", https=False
+    )
+    assert len(findings) == 1
+
+
+def test_secure_prefix_may_set_domain_and_other_paths():
+    assert host_prefix_findings(
+        "__Secure-id=1; Secure; HttpOnly; SameSite=Lax; Path=/app; Domain=example.com"
+    ) == []
+
+
+def test_plain_cookie_is_not_held_to_prefix_rules():
+    assert host_prefix_findings("sid=1; Secure; HttpOnly; SameSite=Lax; Domain=example.com") == []

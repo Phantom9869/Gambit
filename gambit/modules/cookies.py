@@ -21,6 +21,7 @@ __all__ = [
 ]
 
 # The __Host- and __Secure- prefixes require the Secure attribute.
+# __Host- additionally requires Path=/ and forbids Domain.
 _PREFIXES = ("__host-", "__secure-")
 
 
@@ -109,7 +110,36 @@ def check_cookies(host: str, lines, *, https: bool = True) -> list[Finding]:
                     next_step="Add the Secure attribute to this cookie.",
                 )
             )
-        if name.lower().startswith(_PREFIXES) and not secure:
+        lowered = name.lower()
+        if lowered.startswith("__host-"):
+            # RFC 6265bis: a __Host- cookie is only accepted with Secure,
+            # Path=/, and no Domain attribute. Otherwise the browser drops it,
+            # so a login or session cookie with this name silently disappears.
+            problems = []
+            if not secure:
+                problems.append("no Secure attribute")
+            if attrs.get("path") != "/":
+                problems.append("no Path=/ attribute")
+            if "domain" in attrs:
+                problems.append("a Domain attribute")
+            if problems:
+                findings.append(
+                    Finding(
+                        severity=Severity.LOW,
+                        host=host,
+                        title=f"Cookie '{name}' breaks its name prefix rules",
+                        evidence=f"Set-Cookie for '{name}' has " + ", ".join(problems),
+                        why=(
+                            "__Host- cookies must be set with Secure, Path=/ and no "
+                            "Domain attribute; browsers reject them otherwise."
+                        ),
+                        next_step=(
+                            "Set the cookie with Secure and Path=/, and remove the "
+                            "Domain attribute."
+                        ),
+                    )
+                )
+        elif lowered.startswith(_PREFIXES) and not secure:
             findings.append(
                 Finding(
                     severity=Severity.LOW,

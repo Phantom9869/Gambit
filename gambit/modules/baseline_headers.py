@@ -63,6 +63,25 @@ def check_headers(host: str, headers: dict) -> list[Finding]:
                 next_step=next_step,
             )
         )
+    # The only value browsers act on is "nosniff" (case-insensitive, optional
+    # surrounding whitespace). Any other value is ignored, so the header being
+    # present does not stop MIME sniffing.
+    xcto = present.get("x-content-type-options")
+    if xcto is not None and str(xcto).strip().lower() != "nosniff":
+        findings.append(
+            Finding(
+                severity=Severity.LOW,
+                host=host,
+                title="Invalid x-content-type-options header",
+                evidence=f"X-Content-Type-Options: {str(xcto).strip() or '(empty)'}",
+                why=(
+                    "Browsers only honour the value 'nosniff' and ignore any other "
+                    "value, so responses may still be MIME-sniffed as if the header "
+                    "were missing."
+                ),
+                next_step="Set the header to exactly 'X-Content-Type-Options: nosniff'.",
+            )
+        )
     return findings
 
 

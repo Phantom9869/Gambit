@@ -40,6 +40,45 @@ EXPECTED_HEADERS = {
 }
 
 
+def _csp_directives(policy: str) -> dict:
+    """Split a CSP into directive name -> list of lowercase source tokens.
+
+    If a directive is repeated, browsers use the first occurrence.
+    """
+    directives: dict = {}
+    for part in str(policy).split(";"):
+        tokens = part.split()
+        if not tokens:
+            continue
+        directives.setdefault(tokens[0].lower(), [t.lower() for t in tokens[1:]])
+    return directives
+
+
+def _is_nonce_or_hash(token: str) -> bool:
+    return token.startswith(("'nonce-", "'sha256-", "'sha384-", "'sha512-"))
+
+
+def csp_allows_inline_script(policy: str) -> bool:
+    """True if *policy* lets inline scripts run through 'unsafe-inline'.
+
+    Scripts are governed by script-src, falling back to default-src. With
+    neither, inline scripts are unrestricted anyway, which is reported
+    separately. In CSP Level 2 and later, a nonce or hash source makes the
+    browser ignore 'unsafe-inline', so that combination is not flagged.
+    """
+    directives = _csp_directives(policy)
+    sources = directives.get("script-src", directives.get("default-src"))
+    if sources is None or "'unsafe-inline'" not in sources:
+        return False
+    return not any(_is_nonce_or_hash(token) for token in sources)
+
+
+def csp_has_no_script_restriction(policy: str) -> bool:
+    """True if *policy* has neither script-src nor default-src."""
+    directives = _csp_directives(policy)
+    return "script-src" not in directives and "default-src" not in directives
+
+
 def check_headers(host: str, headers: dict) -> list[Finding]:
     """Compare response headers against EXPECTED_HEADERS. No network access."""
     present = {name.lower(): value for name, value in headers.items()}
@@ -82,6 +121,45 @@ def check_headers(host: str, headers: dict) -> list[Finding]:
                 next_step="Set the header to exactly 'X-Content-Type-Options: nosniff'.",
             )
         )
+    # A CSP that is present can still allow inline scripts.
+    csp = present.get("content-security-policy")
+    if csp is not None and str(csp).strip():
+        if csp_allows_inline_script(str(csp)):
+            findings.append(
+                Finding(
+                    severity=Severity.LOW,
+                    host=host,
+                    title="Content-Security-Policy allows unsafe-inline scripts",
+                    evidence=f"Content-Security-Policy: {str(csp).strip()}",
+                    why=(
+                        "'unsafe-inline' lets inline <script> blocks and event "
+                        "handlers run, so the CSP does little to stop injected "
+                        "scripts from executing."
+                    ),
+                    next_step=(
+                        "Check whether injected inline scripts execute; prefer "
+                        "nonces or hashes over 'unsafe-inline'."
+                    ),
+                )
+            )
+        elif csp_has_no_script_restriction(str(csp)):
+            findings.append(
+                Finding(
+                    severity=Severity.LOW,
+                    host=host,
+                    title="Content-Security-Policy does not restrict scripts",
+                    evidence=f"Content-Security-Policy: {str(csp).strip()}",
+                    why=(
+                        "Without script-src or default-src, the policy sets no "
+                        "rule for scripts, so inline and external scripts are "
+                        "allowed as if there were no CSP."
+                    ),
+                    next_step=(
+                        "Check whether injected scripts execute, and add a "
+                        "script-src or default-src directive."
+                    ),
+                )
+            )
     return findings
 
 

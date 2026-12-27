@@ -84,3 +84,77 @@ def test_lowercase_header_name_with_bad_value_is_flagged():
 def test_invalid_xcto_is_low_severity():
     from gambit.models import Severity
     assert xcto_findings("foo")[0].severity == Severity.LOW
+
+
+import pytest
+
+from gambit.modules.baseline_headers import (
+    csp_allows_inline_script,
+    csp_has_no_script_restriction,
+)
+
+UNSAFE = "Content-Security-Policy allows unsafe-inline scripts"
+UNRESTRICTED = "Content-Security-Policy does not restrict scripts"
+
+
+def csp_titles(policy):
+    headers = dict(ALL)
+    headers["X-Content-Type-Options"] = "nosniff"
+    headers["Content-Security-Policy"] = policy
+    return titles(check_headers("example.com", headers))
+
+
+@pytest.mark.parametrize("policy", [
+    "default-src 'self' 'unsafe-inline'",
+    "script-src 'self' 'unsafe-inline'; default-src 'none'",
+    "SCRIPT-SRC 'unsafe-inline'",
+    "script-src 'UNSAFE-INLINE' https://cdn.example",
+    "default-src 'self'; script-src 'unsafe-inline' 'strict-dynamic'",
+])
+def test_unsafe_inline_scripts_are_flagged(policy):
+    assert csp_titles(policy) == [UNSAFE]
+
+
+@pytest.mark.parametrize("policy", [
+    "default-src 'self'",
+    "script-src 'self'; style-src 'unsafe-inline'",
+    "default-src 'unsafe-inline'; script-src 'self'",
+    "script-src 'unsafe-inline' 'nonce-abc123'",
+    "script-src 'unsafe-inline' 'sha256-abc='",
+    "script-src 'self'; script-src 'unsafe-inline'",
+])
+def test_restricted_scripts_are_not_flagged(policy):
+    assert csp_titles(policy) == []
+
+
+@pytest.mark.parametrize("policy", [
+    "frame-ancestors 'none'",
+    "upgrade-insecure-requests; frame-ancestors 'self'",
+])
+def test_csp_without_script_rules_is_flagged(policy):
+    assert csp_titles(policy) == [UNRESTRICTED]
+
+
+def test_missing_csp_is_only_reported_as_missing():
+    headers = dict(ALL)
+    headers["X-Content-Type-Options"] = "nosniff"
+    del headers["Content-Security-Policy"]
+    assert titles(check_headers("example.com", headers)) == [
+        "Missing content-security-policy header"
+    ]
+
+
+def test_unsafe_inline_finding_is_low_severity():
+    from gambit.models import Severity
+    headers = {"Content-Security-Policy": "script-src 'unsafe-inline'"}
+    found = [f for f in check_headers("example.com", headers) if f.title == UNSAFE]
+    assert len(found) == 1
+    assert found[0].severity == Severity.LOW
+    assert "unsafe-inline" in found[0].evidence
+
+
+def test_csp_helpers_parse_directives():
+    assert csp_allows_inline_script("default-src 'unsafe-inline'")
+    assert not csp_allows_inline_script("")
+    assert csp_has_no_script_restriction("img-src 'self';;")
+    assert not csp_has_no_script_restriction("default-src 'self'")

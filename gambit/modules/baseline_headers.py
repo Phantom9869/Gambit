@@ -1,12 +1,14 @@
 """Baseline: check a site's HTTP security headers."""
 
+import re
+
 import requests
 
 from gambit.http import TIMEOUT, USER_AGENT, annotate_findings, get_for_host
 from gambit.models import Finding, Severity
 
 # Re-exported for backwards compatibility; canonical values live in gambit.http.
-__all__ = ["EXPECTED_HEADERS", "USER_AGENT", "TIMEOUT", "check_headers", "run"]
+__all__ = ["EXPECTED_HEADERS", "USER_AGENT", "TIMEOUT", "check_headers", "hsts_max_age", "run"]
 
 # header name (lowercase) -> (severity if missing, why it matters, next step)
 # Severities are judgment calls; adjust them as you learn more.
@@ -38,6 +40,22 @@ EXPECTED_HEADERS = {
         "Check whether URLs on this site ever contain sensitive values.",
     ),
 }
+
+
+_HSTS_MAX_AGE = re.compile(r'(?:^|;)\s*max-age\s*=\s*(?:"(\d+)"|(\d+))\s*(?:;|$)', re.IGNORECASE)
+
+
+def hsts_max_age(value: str) -> int | None:
+    """Return the max-age of an HSTS header, or None if it has no valid one.
+
+    RFC 6797 requires the max-age directive, and a user agent must ignore a
+    Strict-Transport-Security header that lacks it, so such a header gives no
+    protection even though it is present.
+    """
+    match = _HSTS_MAX_AGE.search(str(value))
+    if match is None:
+        return None
+    return int(match.group(1) if match.group(1) is not None else match.group(2))
 
 
 def _csp_directives(policy: str) -> dict:
@@ -119,6 +137,26 @@ def check_headers(host: str, headers: dict) -> list[Finding]:
                     "were missing."
                 ),
                 next_step="Set the header to exactly 'X-Content-Type-Options: nosniff'.",
+            )
+        )
+    # An HSTS header without a valid max-age directive is ignored by browsers.
+    hsts = present.get("strict-transport-security")
+    if hsts is not None and hsts_max_age(str(hsts)) is None:
+        findings.append(
+            Finding(
+                severity=Severity.MED,
+                host=host,
+                title="Invalid strict-transport-security header",
+                evidence=f"Strict-Transport-Security: {str(hsts).strip() or '(empty)'}",
+                why=(
+                    "HSTS requires a max-age directive, and browsers ignore a "
+                    "Strict-Transport-Security header without a valid one, so the "
+                    "site gets no downgrade protection as if the header were missing."
+                ),
+                next_step=(
+                    "Set the header to 'Strict-Transport-Security: max-age=31536000; "
+                    "includeSubDomains'."
+                ),
             )
         )
     # A CSP that is present can still allow inline scripts.

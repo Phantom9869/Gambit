@@ -158,3 +158,66 @@ def test_csp_helpers_parse_directives():
     assert not csp_allows_inline_script("")
     assert csp_has_no_script_restriction("img-src 'self';;")
     assert not csp_has_no_script_restriction("default-src 'self'")
+
+
+INVALID_HSTS = "Invalid strict-transport-security header"
+
+
+def hsts_findings(value):
+    headers = dict(ALL)
+    headers["X-Content-Type-Options"] = "nosniff"
+    headers["Strict-Transport-Security"] = value
+    return check_headers("example.com", headers)
+
+
+def test_hsts_with_max_age_is_accepted():
+    assert hsts_findings("max-age=63072000") == []
+    assert hsts_findings("max-age=31536000; includeSubDomains; preload") == []
+
+
+def test_hsts_max_age_may_be_quoted_or_spaced_and_is_case_insensitive():
+    assert hsts_findings('Max-Age="31536000"') == []
+    assert hsts_findings("includeSubDomains; MAX-AGE = 31536000") == []
+
+
+def test_hsts_max_age_zero_is_not_reported_as_invalid():
+    assert INVALID_HSTS not in titles(hsts_findings("max-age=0"))
+
+
+def test_hsts_without_max_age_is_flagged():
+    found = titles(hsts_findings("includeSubDomains"))
+    assert found == [INVALID_HSTS]
+    assert titles(hsts_findings("")) == [INVALID_HSTS]
+
+
+def test_hsts_with_malformed_max_age_is_flagged():
+    assert titles(hsts_findings("max-age=soon")) == [INVALID_HSTS]
+    assert titles(hsts_findings("max-age=-5")) == [INVALID_HSTS]
+    assert titles(hsts_findings("max-age=")) == [INVALID_HSTS]
+
+
+def test_missing_hsts_is_only_reported_as_missing():
+    headers = dict(ALL)
+    headers["X-Content-Type-Options"] = "nosniff"
+    del headers["Strict-Transport-Security"]
+    assert titles(check_headers("example.com", headers)) == [
+        "Missing strict-transport-security header"
+    ]
+
+
+def test_invalid_hsts_finding_is_medium_and_shows_the_value():
+    from gambit.models import Severity
+
+    found = [f for f in hsts_findings("includeSubDomains") if f.title == INVALID_HSTS]
+    assert len(found) == 1
+    assert found[0].severity == Severity.MED
+    assert "includeSubDomains" in found[0].evidence
+
+
+def test_hsts_max_age_parser():
+    from gambit.modules.baseline_headers import hsts_max_age
+
+    assert hsts_max_age("max-age=42") == 42
+    assert hsts_max_age("max-age=0") == 0
+    assert hsts_max_age("includeSubDomains") is None
+    assert hsts_max_age("x-max-age=5") is None

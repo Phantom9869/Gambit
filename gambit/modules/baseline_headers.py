@@ -8,7 +8,7 @@ from gambit.http import TIMEOUT, USER_AGENT, annotate_findings, get_for_host
 from gambit.models import Finding, Severity
 
 # Re-exported for backwards compatibility; canonical values live in gambit.http.
-__all__ = ["EXPECTED_HEADERS", "USER_AGENT", "TIMEOUT", "check_headers", "hsts_max_age", "run"]
+__all__ = ["EXPECTED_HEADERS", "USER_AGENT", "TIMEOUT", "check_headers", "csp_frame_ancestors_allow_any", "hsts_max_age", "run"]
 
 # header name (lowercase) -> (severity if missing, why it matters, next step)
 # Severities are judgment calls; adjust them as you learn more.
@@ -95,6 +95,42 @@ def csp_has_no_script_restriction(policy: str) -> bool:
     """True if *policy* has neither script-src nor default-src."""
     directives = _csp_directives(policy)
     return "script-src" not in directives and "default-src" not in directives
+
+
+def _allows_any_ancestor(source: str) -> bool:
+    """True if a frame-ancestors source matches every possible ancestor."""
+    if source in ("*", "http:", "https:"):
+        return True
+    # A host source whose host is just "*": https://*, *:* and so on.
+    _, sep, rest = source.partition("://")
+    host = rest if sep else source
+    host = host.split("/", 1)[0]
+    return host == "*" or host.startswith("*:")
+
+
+def csp_frame_ancestors_allow_any(policy: str) -> bool:
+    """True if *policy* has frame-ancestors directives that let any site frame the page.
+
+    frame-ancestors replaces X-Frame-Options in browsers that support CSP.
+    A source list of '*', or a bare scheme such as 'https:', matches every
+    ancestor, so the directive is present but gives no clickjacking
+    protection. When several policies are sent (comma-separated), each is
+    enforced, so one restrictive frame-ancestors is enough. 'none' allows
+    no ancestors at all.
+    """
+    lists = []
+    for single in str(policy).split(","):
+        directives = _csp_directives(single)
+        if "frame-ancestors" in directives:
+            lists.append(directives["frame-ancestors"])
+    if not lists:
+        return False
+    for sources in lists:
+        if "'none'" in sources:
+            return False
+        if not any(_allows_any_ancestor(src) for src in sources):
+            return False
+    return True
 
 
 def check_headers(host: str, headers: dict) -> list[Finding]:
@@ -198,6 +234,26 @@ def check_headers(host: str, headers: dict) -> list[Finding]:
                     ),
                 )
             )
+    # frame-ancestors overrides X-Frame-Options, so a wildcard source list
+    # leaves the page frameable even when X-Frame-Options is DENY.
+    if csp is not None and csp_frame_ancestors_allow_any(str(csp)):
+        findings.append(
+            Finding(
+                severity=Severity.LOW,
+                host=host,
+                title="Content-Security-Policy frame-ancestors allows any site to frame the page",
+                evidence=f"Content-Security-Policy: {str(csp).strip()}",
+                why=(
+                    "frame-ancestors replaces X-Frame-Options, and a source list "
+                    "such as '*' or 'https:' matches every ancestor, so the page "
+                    "can be framed by any site and may be open to clickjacking."
+                ),
+                next_step=(
+                    "Test whether sensitive actions (login, payments, settings) "
+                    "can be framed; prefer frame-ancestors 'none' or 'self'."
+                ),
+            )
+        )
     return findings
 
 

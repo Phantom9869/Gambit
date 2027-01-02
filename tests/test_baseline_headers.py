@@ -1,3 +1,4 @@
+from gambit.models import Severity
 from gambit.modules.baseline_headers import check_headers
 
 
@@ -221,3 +222,69 @@ def test_hsts_max_age_parser():
     assert hsts_max_age("max-age=0") == 0
     assert hsts_max_age("includeSubDomains") is None
     assert hsts_max_age("x-max-age=5") is None
+
+
+FRAMEABLE = "Content-Security-Policy frame-ancestors allows any site to frame the page"
+
+
+def frame_findings(policy, xfo="DENY"):
+    headers = dict(ALL)
+    headers["X-Content-Type-Options"] = "nosniff"
+    headers["Content-Security-Policy"] = policy
+    if xfo is None:
+        del headers["X-Frame-Options"]
+    else:
+        headers["X-Frame-Options"] = xfo
+    return [f for f in check_headers("example.com", headers) if f.title == FRAMEABLE]
+
+
+@pytest.mark.parametrize("policy", [
+    "default-src 'self'; frame-ancestors *",
+    "frame-ancestors * https://partner.example",
+    "frame-ancestors https:",
+    "FRAME-ANCESTORS HTTP:",
+    "frame-ancestors https://*",
+    "frame-ancestors *:*",
+    "default-src 'self'; frame-ancestors 'self' *",
+    "frame-ancestors *; frame-ancestors 'none'",
+])
+def test_wildcard_frame_ancestors_is_flagged(policy):
+    assert len(frame_findings(policy)) == 1
+
+
+@pytest.mark.parametrize("policy", [
+    "default-src 'self'",
+    "frame-ancestors 'none'",
+    "frame-ancestors 'self'",
+    "frame-ancestors https://partner.example",
+    "frame-ancestors https://*.example.com",
+    "frame-ancestors",
+    "default-src 'self'; frame-ancestors 'none'; frame-ancestors *",
+    "frame-ancestors *, frame-ancestors 'self'",
+])
+def test_restrictive_or_absent_frame_ancestors_is_not_flagged(policy):
+    assert frame_findings(policy) == []
+
+
+def test_wildcard_frame_ancestors_is_flagged_even_with_x_frame_options_deny():
+    found = frame_findings("default-src 'self'; frame-ancestors *", xfo="DENY")
+    assert len(found) == 1
+    assert found[0].severity == Severity.LOW
+    assert "frame-ancestors *" in found[0].evidence
+
+
+def test_wildcard_frame_ancestors_without_x_frame_options_is_flagged():
+    headers = dict(ALL)
+    headers["X-Content-Type-Options"] = "nosniff"
+    del headers["X-Frame-Options"]
+    headers["Content-Security-Policy"] = "default-src 'self'; frame-ancestors *"
+    found = titles(check_headers("example.com", headers))
+    assert FRAMEABLE in found
+    assert "Missing x-frame-options header" not in found
+
+
+def test_missing_csp_does_not_raise_frame_ancestors_finding():
+    headers = dict(ALL)
+    headers["X-Content-Type-Options"] = "nosniff"
+    del headers["Content-Security-Policy"]
+    assert FRAMEABLE not in titles(check_headers("example.com", headers))
